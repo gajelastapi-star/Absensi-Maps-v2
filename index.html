@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html>
+<head>
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Absensi SMK Negeri 2 Sragen</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+
+<style>
+
+body{
+margin:0;
+font-family:Segoe UI;
+background:white;
+}
+
+*{
+box-sizing:border-box;
+}
+
+#loadingScreen{
+position:fixed;
+width:100%;
+height:100%;
+background:lightblue;
+display:flex;
+flex-direction:column;
+align-items:center;
+justify-content:center;
+color:white;
+z-index:9999;
+animation:fadeOut 1s ease 3s forwards;
+}
+
+.loader{
+width:60px;
+height:60px;
+border:6px solid white;
+border-top:6px solid black;
+border-radius:50%;
+animation:spin 1s linear infinite;
+margin-top:15px;
+}
+
+@keyframes spin{
+0%{transform:rotate(0)}
+100%{transform:rotate(360deg)}
+}
+
+@keyframes fadeOut{
+to{opacity:0;visibility:hidden;}
+}
+
+header{
+background:lightblue;
+color:black;
+padding:14px;
+text-align:center;
+font-size:20px;
+font-weight:bold;
+}
+
+.page{
+display:none;
+animation:fadeIn 0.5s;
+padding:10px;
+}
+
+@keyframes fadeIn{
+from{opacity:0;transform:translateY(10px);}
+to{opacity:1;transform:translateY(0);}
+}
+
+.card{
+width:95%;
+max-width:520px;
+margin:auto;
+margin-top:20px;
+background:white;
+padding:18px;
+border-radius:14px;
+box-shadow:0 8px 20px rgba(0,0,0,0.15);
+text-align:center;
+}
+
+input{
+width:100%;
+padding:12px;
+margin:8px 0;
+border-radius:8px;
+border:1px solid #ccc;
+font-size:16px;
+}
+
+button{
+width:100%;
+padding:12px;
+border:none;
+background:lightblue;
+color:black;
+border-radius:8px;
+font-size:16px;
+cursor:pointer;
+margin-top:10px;
+}
+
+#map{
+width:100%;
+height:45vh;
+border-radius:10px;
+margin-top:10px;
+}
+
+#status{
+margin-top:10px;
+font-weight:bold;
+font-size:16px;
+}
+
+table{
+width:100%;
+border-collapse:collapse;
+margin-top:15px;
+font-size:14px;
+}
+
+th{
+background:lightblue;
+color:black;
+padding:8px;
+}
+
+td{
+padding:8px;
+border-bottom:1px solid #ddd;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div id="loadingScreen">
+<h2>ABSENSI SMK NEGERI 2 SRAGEN</h2>
+<div class="loader"></div>
+<p>Memuat aplikasi...</p>
+</div>
+
+<header>
+ABSENSI GPS SMK NEGERI 2 SRAGEN
+</header>
+
+<div id="loginPage" class="page">
+<div class="card">
+
+<h3>Login Siswa</h3>
+
+<input id="nama" placeholder="Nama">
+<input id="nisn" placeholder="NISN">
+
+<button onclick="login()">Login</button>
+<br>
+<button onclick="bukaGuru()">Dashboard Guru</button>
+
+</div>
+</div>
+
+<div id="appPage" class="page">
+<div class="card">
+
+<h3 id="welcome"></h3>
+
+<div id="map"></div>
+
+<p id="status">Mendeteksi lokasi...</p>
+
+<button onclick="cekAbsen()">Absen Sekarang</button>
+<button onclick="logout()">Logout</button>
+
+</div>
+</div>
+
+<div id="guruPage" class="page">
+<div class="card">
+
+<h3>Dashboard Guru</h3>
+
+<table>
+<tr>
+<th>Nama</th>
+<th>NISN</th>
+<th>Status</th>
+<th>Waktu</th>
+<th>Lokasi</th>
+</tr>
+
+<tbody id="dataSiswa"></tbody>
+
+</table>
+
+<button onclick="kembali()">Kembali</button>
+
+</div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+
+<script>
+
+var firebaseConfig = {
+apiKey: "AIzaSyBtEJBAHlZoxK_vGpKz5-ig4VK6Eicy308",
+authDomain: "maps-absen-3b660.firebaseapp.com",
+databaseURL: "https://maps-absen-3b660-default-rtdb.asia-southeast1.firebasedatabase.app",
+projectId: "maps-absen-3b660",
+storageBucket: "maps-absen-3b660.firebasestorage.app",
+messagingSenderId: "565157662304",
+appId: "1:565157662304:web:5f39aa617d263ca399fd05"
+};
+
+firebase.initializeApp(firebaseConfig);
+var db = firebase.database();
+
+let schoolLat=-7.426199
+let schoolLng=111.008800
+
+// AREA SEKOLAH POLYGON
+var areaSekolah=[
+[-7.424593,111.008093],
+[-7.424446,111.009040],
+[-7.426817,111.009361],
+[-7.426940,111.008423]
+]
+
+let map
+let userMarker
+
+setTimeout(()=>{
+
+if(localStorage.getItem("nama")){
+showPage("appPage")
+bukaApp()
+}else{
+showPage("loginPage")
+}
+
+},3000)
+
+function showPage(id){
+document.querySelectorAll(".page").forEach(p=>{
+p.style.display="none"
+})
+document.getElementById(id).style.display="block"
+}
+
+function login(){
+
+let nama=document.getElementById("nama").value
+let nisn=document.getElementById("nisn").value
+
+if(nama==""||nisn==""){
+alert("Isi data")
+return
+}
+
+localStorage.setItem("nama",nama)
+localStorage.setItem("nisn",nisn)
+
+showPage("appPage")
+bukaApp()
+
+}
+
+function logout(){
+
+localStorage.removeItem("nama")
+localStorage.removeItem("nisn")
+
+document.getElementById("appPage").style.display="none"
+document.getElementById("loginPage").style.display="block"
+
+}
+
+function bukaApp(){
+
+let nama=localStorage.getItem("nama")
+document.getElementById("welcome").innerHTML="Halo "+nama
+
+initMap()
+ambilLokasi()
+
+}
+
+function initMap(){
+
+map=L.map('map').setView([schoolLat,schoolLng],18)
+
+L.tileLayer(
+'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+{maxZoom:19}
+).addTo(map)
+
+L.marker([schoolLat,schoolLng]).addTo(map)
+.bindPopup("SMK Negeri 2 Sragen")
+
+// polygon area sekolah
+var polygon=L.polygon(areaSekolah,{
+color:"green",
+fillColor:"green",
+fillOpacity:0.2
+}).addTo(map)
+
+map.fitBounds(polygon.getBounds())
+
+}
+
+function pointInPolygon(point, vs){
+
+var x=point[0], y=point[1]
+var inside=false
+
+for(var i=0,j=vs.length-1;i<vs.length;j=i++){
+
+var xi=vs[i][0], yi=vs[i][1]
+var xj=vs[j][0], yj=vs[j][1]
+
+var intersect=((yi>y)!=(yj>y)) &&
+(x<(xj-xi)*(y-yi)/(yj-yi)+xi)
+
+if(intersect) inside=!inside
+
+}
+
+return inside
+
+}
+
+function ambilLokasi(){
+
+navigator.geolocation.watchPosition(function(pos){
+
+let lat=pos.coords.latitude
+let lng=pos.coords.longitude
+
+let posisi=[lat,lng]
+
+let iconColor="green"
+
+if(pointInPolygon(posisi,areaSekolah)){
+iconColor="red"
+document.getElementById("status").innerHTML="🔴 Kamu berada di area sekolah"
+}else{
+document.getElementById("status").innerHTML="⚠️ Kamu di luar area sekolah"
+}
+
+let icon=L.icon({
+iconUrl:`https://maps.google.com/mapfiles/ms/icons/${iconColor}-dot.png`,
+iconSize:[40,40]
+})
+
+if(!userMarker){
+
+userMarker=L.marker([lat,lng],{icon:icon}).addTo(map)
+map.setView([lat,lng],19)
+
+}else{
+
+userMarker.setLatLng([lat,lng])
+userMarker.setIcon(icon)
+
+}
+
+})
+
+}
+
+function cekAbsen(){
+
+navigator.geolocation.getCurrentPosition(function(pos){
+
+let lat=pos.coords.latitude
+let lng=pos.coords.longitude
+
+let posisi=[lat,lng]
+
+if(pointInPolygon(posisi,areaSekolah)){
+
+document.getElementById("status").innerHTML="✅ Absensi berhasil"
+
+db.ref("absensi").push({
+nama:localStorage.getItem("nama"),
+nisn:localStorage.getItem("nisn"),
+status:"Hadir",
+waktu:new Date().toLocaleTimeString(),
+lat:lat,
+lng:lng
+})
+
+}else{
+
+document.getElementById("status").innerHTML="❌ Tidak berada di area sekolah"
+
+}
+
+})
+
+}
+
+function bukaGuru(){
+showPage("guruPage")
+loadData()
+}
+
+function kembali(){
+location.reload()
+}
+
+function loadData(){
+
+db.ref("absensi").on("value",(snapshot)=>{
+
+let html=""
+
+snapshot.forEach((child)=>{
+
+let s=child.val()
+
+html+=`
+<tr>
+<td>${s.nama}</td>
+<td>${s.nisn}</td>
+<td>${s.status}</td>
+<td>${s.waktu}</td>
+<td>
+<a href="https://maps.google.com/?q=${s.lat},${s.lng}" target="_blank">📍Lihat</a>
+</td>
+</tr>
+`
+
+})
+
+document.getElementById("dataSiswa").innerHTML=html
+
+})
+
+}
+
+</script>
+
+</body>
+</html>
